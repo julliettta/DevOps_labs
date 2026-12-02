@@ -13,7 +13,7 @@ class NotesTests(unittest.TestCase):
 
     def test_health(self):
         response = self.client.get('/health')
-        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json, {'status': 'ok'})
 
     def test_read_notes(self):
@@ -21,7 +21,7 @@ class NotesTests(unittest.TestCase):
         conn.cursor.return_value.fetchall.return_value = [(1, 'test note')]
         with patch.object(self.module, 'get_conn', return_value=conn):
             response = self.client.get('/notes')
-        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json['notes'], [{'id': 1, 'text': 'test note'}])
 
     def test_write_note(self):
