@@ -1,0 +1,109 @@
+name: Good CI-CD
+on:
+  push:
+    branches: [main]
+    paths: ['lab2/**', 'lab3/**', '.github/workflows/good-ci.yml']
+  workflow_dispatch:
+    inputs:
+      image_variant:
+        description: 'Image for security demonstration'
+        type: choice
+        options: [good, bad]
+        default: good
+permissions:
+  contents: read
+  packages: write
+jobs:
+  pipeline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
+        with:
+          python-version: '3.12.10'
+          cache: pip
+          cache-dependency-path: lab2/backend/requirements.txt
+      - name: Test
+        env:
+          PYTHONPATH: lab2/backend
+        run: |
+          pip install -r lab2/backend/requirements.txt
+          python -m unittest discover -s lab3/tests -v
+      - name: Image names
+        run: |
+          echo "BACKEND_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/notes:${GITHUB_SHA}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3.10.0
+      - name: Build candidate
+        uses: docker/build-push-action@v6.15.0
+        with:
+          context: lab2/backend
+          file: ${{ inputs.image_variant == 'bad' && 'lab2/backend/Dockerfile.bad' || 'lab3/Dockerfile' }}
+          tags: ${{ env.BACKEND_IMAGE }}
+          load: true
+          pull: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy report and security gate
+        shell: bash
+        run: |
+          mkdir -p reports
+          docker save "$BACKEND_IMAGE" -o /tmp/notes-image.tar
+          docker run --rm -v /tmp/notes-image.tar:/image.tar:ro -v "$PWD/reports:/reports" aquasec/trivy:0.69.3 image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --format json --output /reports/trivy.json --exit-code 0
+          python - <<'PY'
+          import json, os
+          from collections import Counter
+          with open('reports/trivy.json') as f:
+              report = json.load(f)
+          counts = Counter(v['Severity'] for r in report.get('Results', []) for v in (r.get('Vulnerabilities') or []))
+          summary = f"HIGH: {counts['HIGH']} | CRITICAL: {counts['CRITICAL']}"
+          print(summary)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write(summary + '\n')
+          for r in report.get('Results', []):
+              for v in r.get('Vulnerabilities') or []:
+                  print(v['Severity'], v['VulnerabilityID'], v['PkgName'], v.get('FixedVersion', ''))
+          if counts['CRITICAL']:
+              raise SystemExit('Security gate failed: CRITICAL vulnerabilities')
+          PY
+      - name: Upload scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: trivy-report
+          path: reports/trivy.json
+          if-no-files-found: ignore
+      - name: Publish to GHCR
+        if: inputs.image_variant != 'bad'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$BACKEND_IMAGE"
+      - name: Deploy on CI runner
+        if: inputs.image_variant != 'bad'
+        run: |
+          echo "CI_DB_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          docker image rm "$BACKEND_IMAGE"
+          docker pull "$BACKEND_IMAGE"
+      - name: Start stack
+        if: inputs.image_variant != 'bad'
+        run: |
+          docker compose -f lab2/docker-compose.yml -f lab3/compose.ci.yml build frontend
+          docker compose -f lab2/docker-compose.yml -f lab3/compose.ci.yml up -d --no-build --wait --wait-timeout 120
+      - name: Smoke test deployed service
+        if: inputs.image_variant != 'bad'
+        run: |
+          curl -fsS http://localhost:8080/
+          curl -fsS http://localhost:8080/api/health
+          curl -fsS -X POST http://localhost:8080/api/notes -H 'Content-Type: application/json' -d '{"text":"CI smoke test"}'
+          curl -fsS http://localhost:8080/api/notes | tee /tmp/notes.json
+          python -c "import json; assert any(n['text']=='CI smoke test' for n in json.load(open('/tmp/notes.json'))['notes'])"
+      - name: Logs and cleanup
+        if: always() && inputs.image_variant != 'bad'
+        run: |
+          if [ -n "$CI_DB_PASSWORD" ]; then
+            docker compose -f lab2/docker-compose.yml -f lab3/compose.ci.yml ps
+            docker compose -f lab2/docker-compose.yml -f lab3/compose.ci.yml logs --tail=50
+            docker compose -f lab2/docker-compose.yml -f lab3/compose.ci.yml down -v
+          fi

@@ -1,0 +1,8 @@
+services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${CI_DB_PASSWORD:?set CI_DB_PASSWORD}
+  backend:
+    image: ${BACKEND_IMAGE:?set BACKEND_IMAGE}
+    environment:
+      DB_PASSWORD: ${CI_DB_PASSWORD:?set CI_DB_PASSWORD}

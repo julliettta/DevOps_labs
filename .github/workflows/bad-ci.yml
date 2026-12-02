@@ -1,0 +1,13 @@
+name: Bad CI (educational)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  everything:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # No tests, no vulnerability gate, no build cache, mutable tag.
+      - run: docker build --no-cache -f lab2/backend/Dockerfile.bad -t notes:latest lab2/backend
+      - run: docker images notes
