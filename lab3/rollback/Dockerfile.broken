@@ -1,0 +1,5 @@
+FROM notes-rollback:v1
+USER root
+# Simulate a regression in the real application's health endpoint.
+RUN python -c 'from pathlib import Path; p=Path("/app/app.py"); s=p.read_text(); old="return jsonify({\"status\": \"ok\"})"; assert s.count(old)==1, "Health endpoint changed"; p.write_text(s.replace(old, "return jsonify({\"status\": \"broken\"}), 503"))'
+USER appuser

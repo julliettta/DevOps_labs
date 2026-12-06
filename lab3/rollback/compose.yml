@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_DB: lab0
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: rollback-demo-local
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d lab0']
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks: [backnet]
+  backend:
+    image: ${ROLLBACK_IMAGE:?set ROLLBACK_IMAGE}
+    pull_policy: never
+    environment:
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_NAME: lab0
+      DB_USER: postgres
+      DB_PASSWORD: rollback-demo-local
+      INSTANCE_ID: backend-rollback
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [frontnet, backnet]
+  frontend:
+    build: ../../lab2/frontend
+    ports:
+      - '127.0.0.1:8081:80'
+    depends_on:
+      backend:
+        condition: service_started
+    networks: [frontnet]
+volumes:
+  pgdata:
+networks:
+  frontnet:
+  backnet:
