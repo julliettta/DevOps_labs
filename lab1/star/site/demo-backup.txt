@@ -1,0 +1,2 @@
+DEMO_BACKUP_ONLY=true
+No actual credentials or personal data.
